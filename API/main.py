@@ -1,10 +1,53 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+from typing import List, Dict, Any, Optional
+
+# Agent Imports
+import sys
+import os
+
+# Add parent directory to sys.path so agents can be imported
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from agents.inventory_management.agent import inventory_graph
+from agents.supplier_sourcing.agent import CompleteSuppliersManagerAgent
+from agents.compliance_fulfillment.agent import ComplianceAndFulfillmentAgent
 
 app = FastAPI()
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+class SenderDetails(BaseModel):
+    company: str
+    address: str
+    name: str
+    title: str
+    phone: str
+    email: str
+
+class OutboundAllRequest(BaseModel):
+    categorized_needs: Dict[str, List[Dict[str, Any]]]
+    sender_details: SenderDetails
+
+class CheckQuotesRequest(BaseModel):
+    category: str
+    contacted_suppliers: List[Dict[str, Any]]
+
+class EvaluateRequest(BaseModel):
+    category: str
+    quotes: List[Dict[str, Any]]
+    user_policy: Dict[str, Any]
+
 @app.get("/inventory")
 def inventory():
-
+    # Return mock inventory list exactly as before
     return [
         # Electronics
         {"product_id":"P001","product_name":"Wireless Mouse","category":"Electronics","current_stock":120,"today_sales":50,"remaining_stock":70},
@@ -56,3 +99,67 @@ def inventory():
         {"product_id":"P029","product_name":"Stapler","category":"Office Supplies","current_stock":45,"today_sales":8,"remaining_stock":37},
         {"product_id":"P030","product_name":"Whiteboard Marker Set","category":"Office Supplies","current_stock":65,"today_sales":15,"remaining_stock":50}
     ]
+
+@app.post("/api/pipeline/analyze")
+def analyze_inventory():
+    try:
+        final_state = inventory_graph.invoke({
+            "current_inventory": [], 
+            "historical_sales": [], 
+            "final_output": None
+        })
+        output = final_state.get("final_output")
+        agent1_payload = output.model_dump() if hasattr(output, "model_dump") else output
+
+        if not agent1_payload or "replenishments" not in agent1_payload or not agent1_payload["replenishments"]:
+            return {"status": "no_replenishment", "categorized_needs": {}}
+
+        agent1_payload["products"] = agent1_payload.pop("replenishments")
+        
+        agent2 = CompleteSuppliersManagerAgent()
+        categorized_needs = agent2.segment_items(agent1_payload)
+        
+        return {"status": "success", "categorized_needs": categorized_needs}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/pipeline/outbound_all")
+def outbound_all(req: OutboundAllRequest):
+    try:
+        agent2 = CompleteSuppliersManagerAgent()
+        results = {}
+        for category, items in req.categorized_needs.items():
+            contacted = agent2.process_outbound_for_category(category, items, req.sender_details.model_dump())
+            results[category] = contacted
+        return {"status": "success", "contacted_suppliers_map": results}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/pipeline/check_quotes")
+def check_quotes(req: CheckQuotesRequest):
+    try:
+        agent2 = CompleteSuppliersManagerAgent()
+        quotes = agent2.fetch_inbound_quotes_for_category(req.category, req.contacted_suppliers)
+        return {"status": "success", "quotes": quotes}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/pipeline/evaluate")
+def evaluate_quotes(req: EvaluateRequest):
+    try:
+        agent2 = CompleteSuppliersManagerAgent()
+        agent3 = ComplianceAndFulfillmentAgent(user_policy=req.user_policy)
+
+        if not req.quotes:
+            return {"status": "error", "message": "No quotes provided to evaluate."}
+
+        report_block = agent2.rank_quotes_for_category(req.category, req.quotes)
+        negotiation_results = agent3.process_negotiation_pipeline(req.category, report_block, req.quotes)
+
+        return {
+            "status": "success",
+            "report": report_block,
+            "negotiation_results": negotiation_results
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
