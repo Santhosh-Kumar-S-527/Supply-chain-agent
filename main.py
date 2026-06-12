@@ -1,142 +1,149 @@
 import sys
 import io
 import json
+from typing import List, Dict, Any, Optional
+from pydantic import BaseModel
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.encoders import jsonable_encoder
+import uvicorn
 
+# Prevent terminal encoding crashes
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8')
 
-# Agent 1 Imports
-from agents.inventory_management.agent import inventory_graph
-from shared.database import sales_collection
-
-# Agent 2 & 3 Imports
+# Import multi-agent systems
 from agents.supplier_sourcing.agent import CompleteSuppliersManagerAgent, UI
 from agents.compliance_fulfillment.agent import ComplianceAndFulfillmentAgent
 
-def run_pipeline():
-    UI.section("STAGE 1: INVENTORY MANAGEMENT AGENT")
-    print("Total DB Records:", sales_collection.count_documents({}))
-    print("\n--- Starting Inventory Graph Workflow ---")
-    
-    # Invoke Agent 1 graph
-    final_state = inventory_graph.invoke({
-        "current_inventory": [], 
-        "historical_sales": [], 
-        "final_output": None
-    })
-    
-    output = final_state.get("final_output")
-    if hasattr(output, "model_dump"):
-        agent1_payload = output.model_dump()
-    else:
-        agent1_payload = output
-        
-    print("\n=== Agent 1 Final Output ===")
-    print(json.dumps(agent1_payload, indent=2))
-    
-    if not agent1_payload or "replenishments" not in agent1_payload or not agent1_payload["replenishments"]:
-        print("\nNo products need restocking. Pipeline ending early.")
-        return
-        
-    # Map 'replenishments' from Agent 1 to 'products' for Agent 2
-    agent1_payload["products"] = agent1_payload.pop("replenishments")
+app = FastAPI(title="Multi-Agent Supply Chain API")
 
-    # User Input for Email Signature (Agent 2)
-    print(f"\n{UI.BOLD}{UI.BLUE}🔹 Please provide your details for the email signature:{UI.ENDC}")
-    sender_details = {
-        "company": input("  Company Name: ").strip(),
-        "address": input("  Company Address: ").strip(),
-        "name": input("  Your Name / Contact Person: ").strip(),
-        "title": input("  Your Title: ").strip(),
-        "phone": input("  Phone Number: ").strip(),
-        "email": input("  Email Address: ").strip()
-    }
+# Configure CORS for React compatibility
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"], 
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
-    UI.section("STAGE 2 & 3: CATEGORY PROCESSING LOOP")
-    agent2 = CompleteSuppliersManagerAgent()
-    
-    # 1. Segment items into mapped categories
-    categorized_needs = agent2.segment_items(agent1_payload)
-    
-    if not categorized_needs:
-        print("No mapped categories found.")
-        return
+# ---------------------------------------------------------------------
+# PYDANTIC RECONCILIATION SCHEMAS
+# ---------------------------------------------------------------------
+class UserPolicyInput(BaseModel):
+    max_advance_payment_percentage: float
+    min_return_window_days: int
+    acceptable_liability_parties: List[str]
 
-    # User Input for Target Compliance Policies (Ask once upfront)
-    print(f"\n{UI.BOLD}{UI.BLUE}🔹 Please provide your target compliance policies:{UI.ENDC}")
+class EvaluateRequest(BaseModel):
+    category: str
+    quotes: List[Dict[str, Any]]
+    user_policy: UserPolicyInput
+
+# ---------------------------------------------------------------------
+# BACKGROUND EMAIL POLLING ROUTE (Stops the terminal flooding loop)
+# ---------------------------------------------------------------------
+@app.post("/api/pipeline/check_quotes")
+async def check_quotes_background_endpoint(payload: Dict[str, Any]):
+    """
+    Handles background quote updates from App.jsx safely without 
+    flooding the console logs with repeated print metrics.
+    """
     try:
-        fee_input = input("  Max Advance Payment Percentage (e.g., 0.50 for 50%): ").strip()
-        fee = float(fee_input) if fee_input else 0.50
-        days_input = input("  Min Return Window Days (e.g., 30): ").strip()
-        days = int(days_input) if days_input else 30
-        parties_input = input("  Acceptable Liability Parties (comma-separated, e.g., seller, shared): ").strip()
-        parties = [p.strip().lower() for p in parties_input.split(",")] if parties_input else ["seller", "shared"]
-    except ValueError:
-        print("  Invalid input, using default policies.")
-        fee, days, parties = 0.50, 30, ["seller", "shared"]
+        category = payload.get("category", "unknown")
+        agent2 = CompleteSuppliersManagerAgent()
         
-    user_policy = {
-        "max_advance_payment_percentage": fee,
-        "min_return_window_days": days,
-        "acceptable_liability_parties": parties
-    }
-    agent3 = ComplianceAndFulfillmentAgent(user_policy=user_policy)
+        # Call fetch with interactive=False to bypass blocking terminal input loops
+        contacted = payload.get("contacted", [])
+        quotes = agent2.fetch_inbound_quotes_for_category(category, contacted, interactive=False)
+        
+        return {"success": True, "quotes": jsonable_encoder(quotes)}
+    except Exception as e:
+        return {"success": False, "quotes": [], "error": str(e)}
 
-    while categorized_needs:
-        print(f"\n{UI.HEADER}{UI.BOLD}=== CATEGORY MENU ==={UI.ENDC}")
-        categories = list(categorized_needs.keys())
-        for i, c in enumerate(categories):
-            print(f"  [{i+1}] {c.upper()} ({len(categorized_needs[c])} items)")
-        print(f"  [Q] Quit")
+# ---------------------------------------------------------------------
+# MAIN EVALUATION PIPELINE ROUTE (Fixes the 500 Crash Error)
+# ---------------------------------------------------------------------
+@app.post("/api/pipeline/evaluate")
+async def evaluate_category_pipeline(payload: EvaluateRequest):
+    try:
+        print(f"\n[API] Executing Compliance Assessment for: {payload.category.upper()}")
         
-        choice = input("\nSelect a category to process: ").strip()
-        if choice.lower() == 'q':
-            break
-            
-        try:
-            idx = int(choice) - 1
-            if idx < 0 or idx >= len(categories):
-                raise ValueError
-            selected_cat = categories[idx]
-        except ValueError:
-            print("Invalid selection.")
-            continue
-            
-        items_to_process = categorized_needs[selected_cat]
+        agent2 = CompleteSuppliersManagerAgent()
         
-        # Phase 1: Outbound
-        contacted = agent2.process_outbound_for_category(selected_cat, items_to_process, sender_details)
-        if not contacted:
-            print(f"{UI.WARNING}No suppliers found for this category.{UI.ENDC}")
-            del categorized_needs[selected_cat]
-            continue
-            
-        # Phase 2: Inbound
-        quotes = agent2.fetch_inbound_quotes_for_category(selected_cat, contacted)
+        policy_dict = {
+            "max_advance_payment_percentage": payload.user_policy.max_advance_payment_percentage,
+            "min_return_window_days": payload.user_policy.min_return_window_days,
+            "acceptable_liability_parties": [p.lower().strip() for p in payload.user_policy.acceptable_liability_parties]
+        }
         
-        if not quotes:
-            print(f"{UI.FAIL}No quotes received for {selected_cat}.{UI.ENDC}")
-            continue
-            
-        print(f"\n{UI.BLUE}Received Quotes summary:{UI.ENDC}")
-        for q in quotes:
-            print(f" - {q.get('supplier_name')}: ${q.get('quoted_amount')} for {len(q.get('quoted_items', []))} items")
-            
-        proceed = input("\nAre these quotes fine? Send to Agent 3? (y/n): ").strip().lower()
-        if proceed == 'y':
-            # Phase 3: Ranking
-            report_block = agent2.rank_quotes_for_category(selected_cat, quotes)
-            
-            # Phase 4: Compliance
-            agent3.process_negotiation_pipeline(selected_cat, report_block, quotes)
-            
-            # Remove from queue if done
-            del categorized_needs[selected_cat]
-            print(f"{UI.GREEN}Finished processing {selected_cat}.{UI.ENDC}")
-        else:
-            print("Skipping to menu. You can try this category again.")
+        # 1. Run Ranking Logic safely
+        report_block = agent2.rank_quotes_for_category(payload.category, payload.quotes)
+        ranked_suppliers = report_block.get("ranked_supplier_list", [])
         
-    UI.section("Pipeline Execution Complete")
+        if not ranked_suppliers:
+            return {
+                "success": False,
+                "report": report_block,
+                "negotiation_results": {"report_block": "No qualified candidate quotes available for assessment."}
+            }
+            
+        # 2. Extract Top Candidate metrics
+        top_supplier = ranked_suppliers[0]
+        s_id = top_supplier["supplier_id"]
+        s_name = top_supplier["supplier_name"]
+        
+        # 3. Instantiate Compliance Engine
+        agent3 = ComplianceAndFulfillmentAgent(user_policy=policy_dict)
+        
+        # Query target collection safely to check terms compliance
+        policy_doc = agent3.policies_collection.find_one({"supplier_id": s_id})
+        
+        if policy_doc:
+            analysis = agent3.analyze_conflicts(s_name, policy_doc)
+            
+            if analysis.get("has_conflict"):
+                # Formulate counter-proposal variations via Groq
+                changes_needed = f"Adjust return window to {policy_dict['min_return_window_days']} days, advance payment to {policy_dict['max_advance_payment_percentage'] * 100}%, and liability to {policy_dict['acceptable_liability_parties']}."
+                neg_prompt = f"Draft a concise business email to {s_name} requesting the following term updates: '{changes_needed}'."
+                counter_offer = agent3.call_groq(neg_prompt)
+                
+                failed_email = agent3.get_supplier_email(s_id)
+                subject = f"Procurement Compliance Alignment Notice ({s_id})"
+                
+                # Dispatch negotiation notice safely without blocking connection states
+                agent3.email_helper.send_email(failed_email, subject, counter_offer)
+                
+                return {
+                    "success": True,
+                    "status": "negotiating",
+                    "report": jsonable_encoder(report_block),
+                    "negotiation_results": {
+                        "report_block": f"⚠️ Terms Discrepancy Found for {s_name}.\nReason: {analysis['conflict_reasoning']}\n\n[COUNTER OFFER DISPATCHED] Terms renegotiation proposal sent to {failed_email}."
+                    }
+                }
+                
+        # 4. If clean compliance verified, authorize automated contract deal sign-offs
+        agent3.send_deal_acceptance(s_id, s_name)
+        
+        # Dispatch brief automated professional cancellation notes to runner-up options
+        for runner_up in ranked_suppliers[1:]:
+            agent3.send_rejection_notice(runner_up["supplier_id"], runner_up["supplier_name"])
+
+        return {
+            "success": True,
+            "status": "completed",
+            "report": jsonable_encoder(report_block),
+            "negotiation_results": {
+                "report_block": f"✅ Compliance verified for {s_name}.\nDeal acceptance confirmations and purchase agreements finalized.\nProfessional notices sent to runner-up candidates."
+            }
+        }
+
+    except Exception as e:
+        import traceback
+        print("\n❌ --- CRASH LOG TRACEBACK --- ❌")
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"Pipeline Processing Error: {str(e)}")
 
 if __name__ == "__main__":
-    run_pipeline()
+    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)

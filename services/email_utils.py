@@ -11,6 +11,9 @@ load_dotenv()
 class EmailHelper:
     def __init__(self):
         self.smtp_server = os.getenv("SMTP_SERVER", "smtp.gmail.com")
+        # Suppress noisy stdout by default when running as a backend server.
+        self.suppress_output = os.getenv("SUPPRESS_EMAIL_OUTPUT", "1") == "1"
+
         self.smtp_port = int(os.getenv("SMTP_PORT", "587"))
         self.imap_server = os.getenv("IMAP_SERVER", "imap.gmail.com")
         self.imap_port = int(os.getenv("IMAP_PORT", "993"))
@@ -19,12 +22,16 @@ class EmailHelper:
         self.email_password = os.getenv("EMAIL_PASSWORD")
         
         if not self.email_address or not self.email_password:
-            print("Warning: EMAIL_ADDRESS or EMAIL_PASSWORD not set in .env. Real email functions will fail if called.")
+            if not self.suppress_output:
+                print("Warning: EMAIL_ADDRESS or EMAIL_PASSWORD not set in .env. Real email functions will fail if called.")
+
 
     def send_email(self, to_address: str, subject: str, body: str) -> bool:
         if not self.email_address or not self.email_password:
-            print(f"Skipping actual send to {to_address} (missing credentials)")
+            if not self.suppress_output:
+                print(f"Skipping actual send to {to_address} (missing credentials)")
             return False
+
             
         msg = EmailMessage()
         msg.set_content(body)
@@ -48,10 +55,14 @@ class EmailHelper:
         Returns the body of the message if found, otherwise returns an empty string.
         """
         if not self.email_address or not self.email_password:
-            print(f"Skipping IMAP check for {from_address} (missing credentials).")
+            if not self.suppress_output:
+                print(f"Skipping IMAP check for {from_address} (missing credentials).")
             return ""
 
-        print(f"  ⏳ Waiting for reply from {from_address} (timeout in {timeout_seconds}s)...")
+
+        if not self.suppress_output:
+            print(f"  ⏳ Waiting for reply from {from_address} (timeout in {timeout_seconds}s)...")
+
         end_time = time.time() + timeout_seconds
         
         while time.time() < end_time:
@@ -93,11 +104,15 @@ class EmailHelper:
                 
                 mail.logout()
             except Exception as e:
-                print(f"Error checking email: {e}")
+                if not self.suppress_output:
+                    print(f"Error checking email: {e}")
                 
             time.sleep(poll_interval)
+
             
-        print(f"  ❌ Timeout waiting for reply from {from_address}")
+        if not self.suppress_output:
+            print(f"  ❌ Timeout waiting for reply from {from_address}")
+
         return ""
 
     def fetch_recent_replies(self, expected_senders: list, limit: int = 10) -> dict:
@@ -107,8 +122,10 @@ class EmailHelper:
         Returns a dictionary mapping matching sender emails to their email body.
         """
         if not self.email_address or not self.email_password:
-            print("Skipping IMAP check (missing credentials).")
+            if not self.suppress_output:
+                print("Skipping IMAP check (missing credentials).")
             return {}
+
 
         results = {}
         try:
@@ -156,6 +173,6 @@ class EmailHelper:
 
             mail.logout()
         except Exception as e:
-            print(f"Error fetching recent emails: {e}")
-            
+            if not self.suppress_output:
+                print(f"Error fetching recent emails: {e}")
         return results

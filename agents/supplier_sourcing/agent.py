@@ -36,27 +36,27 @@ class UI:
 
     @staticmethod
     def step(title: str):
-        print(f"\n{UI.BOLD}{UI.BLUE}🔹 {title}{UI.ENDC}", flush=True)
+        print(f"\n{UI.BOLD}{UI.BLUE}[*] {title}{UI.ENDC}", flush=True)
         print(f"{UI.BLUE}{'-'*50}{UI.ENDC}", flush=True)
 
     @staticmethod
     def log(msg: str):
-        print(f"  ⚙️ [System]: {msg}", flush=True)
+        print(f"  [SYS] {msg}", flush=True)
 
     @staticmethod
     def warning(msg: str):
-        print(f"  ⚠️ {UI.WARNING}{msg}{UI.ENDC}")
+        print(f"  [!] {UI.WARNING}{msg}{UI.ENDC}")
 
     @staticmethod
     def success(msg: str):
-        print(f"  ✅ {UI.GREEN}{msg}{UI.ENDC}")
+        print(f"  [OK] {UI.GREEN}{msg}{UI.ENDC}")
 
     @staticmethod
     def print_email(direction: str, name: str, subject: str, body: str):
         color = UI.WARNING if direction == "OUTBOUND" else UI.BLUE
-        print(f"\n  📨 {UI.BOLD}{direction} EMAIL - {name}{UI.ENDC}")
-        print(f"  ├─ {UI.BOLD}Subject:{UI.ENDC} {color}{subject}{UI.ENDC}")
-        print(f"  └─ {UI.BOLD}Email Content:{UI.ENDC}\n  \"\"\"\n  {body.strip()}\n  \"\"\"")
+        print(f"\n  [EMAIL] {UI.BOLD}{direction} - {name}{UI.ENDC}")
+        print(f"  |-- {UI.BOLD}Subject:{UI.ENDC} {color}{subject}{UI.ENDC}")
+        print(f"  |-- {UI.BOLD}Content:{UI.ENDC}\n  \"\"\"\n  {body.strip()}\n  \"\"\"")
 
 # ---------------------------------------------------------------------
 # PYDANTIC STRUCTURES FOR STABLE OUTPUT PACKAGES
@@ -79,18 +79,17 @@ class CategoryEvaluationResult(BaseModel):
 # ---------------------------------------------------------------------
 def get_supplier_collection():
     mongo_uri = os.getenv("MONGO_URI", "mongodb://localhost:27017/")
-    # Default to a specific DB for supplier info if needed, or stick to default
     client = pymongo.MongoClient(mongo_uri)
     db = client.supply_chain
     collection = db.suppliers
 
     if collection.count_documents({}) == 0:
         collection.insert_many([
-            {"id": "SUP_COMP_01", "name": "Nexus Electronics", "email": "nexus@example.com", "category": "computer products", "on_time_rate": 0.97, "negative_feedback": False},
-            {"id": "SUP_COMP_02", "name": "Stellar Components", "email": "stellar@example.com", "category": "computer products", "on_time_rate": 0.81, "negative_feedback": True},
-            {"id": "SUP_COMP_03", "name": "Apex Tech Wholesale", "email": "apex@example.com", "category": "computer products", "on_time_rate": 0.92, "negative_feedback": False},
-            {"id": "SUP_PHONE_01", "name": "Vertex Mobile Wholesale", "email": "vertex@example.com", "category": "phone products", "on_time_rate": 0.94, "negative_feedback": False},
-            {"id": "SUP_PHONE_02", "name": "Horizon Cellular Supply", "email": "horizon@example.com", "category": "phone products", "on_time_rate": 0.88, "negative_feedback": False}
+            {"id": "SUP_COMP_01", "name": "Nexus Electronics", "email": "santhosh050207@gmail.com", "category": "computer products", "on_time_rate": 0.97, "negative_feedback": False},
+            {"id": "SUP_GR_01", "name": "Stellar Grocery", "email": "santhoshkumar.s2024aids@sece.ac.in", "category": "grocery", "on_time_rate": 0.81, "negative_feedback": True},
+            {"id": "SUP_FH_03", "name": "Apex Fashion Wholesale", "email": "thesanthosh527@gmail.com", "category": "fashion", "on_time_rate": 0.92, "negative_feedback": False},
+            {"id": "SUP_PHONE_01", "name": "Vertex Mobile Wholesale", "email": "mukilanmuthukumar.k2024aids@sece.ac.in", "category": "computer products", "on_time_rate": 0.94, "negative_feedback": False},
+            {"id": "SUP_PHONE_02", "name": "Horizon Cellular Supply", "email": "santhoshkumar.s2024aids@sece.ac.in", "category": "automotive", "on_time_rate": 0.88, "negative_feedback": False}
         ])
     return collection
 
@@ -155,15 +154,15 @@ class CompleteSuppliersManagerAgent:
             if sender_details:
                 signature = f"\n\nPlease use the following details for the email signature:\nName: {sender_details.get('name')}\nTitle: {sender_details.get('title')}\nCompany: {sender_details.get('company')}\nAddress: {sender_details.get('address')}\nPhone: {sender_details.get('phone')}\nEmail: {sender_details.get('email')}"
 
-            print(f"  {UI.BLUE}⚙️ Drafting RFQ via LLM for {s_name}... (this may take a few seconds){UI.ENDC}", flush=True)
+            print(f"  {UI.BLUE}[*] Drafting RFQ via LLM for {s_name}... (this may take a few seconds){UI.ENDC}", flush=True)
             
             prompt = f"Draft a professional, clear RFQ email to wholesale vendor '{s_name}' asking for a price and shipping delivery date commitment on:\n{items_string}\nAlso explicitly request that they include their company's return and liability policy details in their response.{signature}"
             email_text = self.call_groq(prompt)
             subject = f"RFQ: Urgent Procurement Order Request ({s_id})"
             
-            print(f"\n  📨 {UI.BOLD}OUTBOUND EMAIL - {s_name}{UI.ENDC}", flush=True)
-            print(f"  ├─ {UI.BOLD}Subject:{UI.ENDC} {UI.WARNING}{subject}{UI.ENDC}", flush=True)
-            print(f"  └─ {UI.BOLD}Status:{UI.ENDC} Sending directly to {s_email} (content hidden)...", flush=True)
+            print(f"\n  [EMAIL OUT] {UI.BOLD}OUTBOUND EMAIL - {s_name}{UI.ENDC}", flush=True)
+            print(f"  |-- {UI.BOLD}Subject:{UI.ENDC} {UI.WARNING}{subject}{UI.ENDC}", flush=True)
+            print(f"  |-- {UI.BOLD}Status:{UI.ENDC} Sending directly to {s_email} (content hidden)...", flush=True)
             
             self.email_helper.send_email(s_email, subject, email_text)
             contacted_suppliers.append({
@@ -175,31 +174,35 @@ class CompleteSuppliersManagerAgent:
             })
         return contacted_suppliers
 
-    def fetch_inbound_quotes_for_category(self, category: str, contacted_suppliers: List[dict]) -> List[dict]:
+    def fetch_inbound_quotes_for_category(self, category: str, contacted_suppliers: List[dict], interactive: bool = True) -> List[dict]:
         UI.step(f"Fetching Emails for Category '{category.upper()}'")
         contacted_emails = [s["email"] for s in contacted_suppliers]
         
-        while True:
+        if interactive:
+            while True:
+                replies = self.email_helper.fetch_recent_replies(contacted_emails)
+                category_replies = {e: replies[e] for e in contacted_emails if e in replies}
+                
+                total_contacted = len(contacted_emails)
+                total_replied = len(category_replies)
+                
+                print(f"\n{UI.BOLD}[WAIT] Quotes Received for {category}: {total_replied} / {total_contacted}{UI.ENDC}")
+                print("  [ENTER] Manual Refresh (Check top 10 emails now)")
+                print("  [W] Wait 30 minutes before checking automatically")
+                print("  [S] Stop waiting for this category and evaluate received quotes")
+                
+                action = input("  Choose an action: ").strip().lower()
+                
+                if action == 's':
+                    break
+                elif action == 'w':
+                    print("  (Simulating wait...)")
+                    continue
+                else:
+                    print("  Fetching top 10 recent emails...")
+        else:
             replies = self.email_helper.fetch_recent_replies(contacted_emails)
             category_replies = {e: replies[e] for e in contacted_emails if e in replies}
-            
-            total_contacted = len(contacted_emails)
-            total_replied = len(category_replies)
-            
-            print(f"\n{UI.BOLD}⏳ Quotes Received for {category}: {total_replied} / {total_contacted}{UI.ENDC}")
-            print("  [ENTER] Manual Refresh (Check top 10 emails now)")
-            print("  [W] Wait 30 minutes before checking automatically")
-            print("  [S] Stop waiting for this category and evaluate received quotes")
-            
-            action = input("  Choose an action: ").strip().lower()
-            
-            if action == 's':
-                break
-            elif action == 'w':
-                print("  (Simulating wait...)")
-                continue
-            else:
-                print("  Fetching top 10 recent emails...")
 
         received_quotes = []
         for s in contacted_suppliers:
@@ -209,7 +212,7 @@ class CompleteSuppliersManagerAgent:
             if s_email in category_replies:
                 reply_email_text = category_replies[s_email]
                 
-                UI.print_email("INBOUND", s_name, "RE: RFQ Response", reply_email_text)
+                UI.print_email("INBOUND EMAIL", s_name, "RE: RFQ Response", reply_email_text)
                 
                 extract_prompt = f"""
                 Extract the total quoted amount (as a float) and the estimated delivery date (as a YYYY-MM-DD string) from this email reply.
@@ -282,7 +285,6 @@ class CompleteSuppliersManagerAgent:
             is_full = True
             quoted_qtys = q.get("quoted_quantities", {})
             for r_name, r_qty in req_item_map.items():
-                # Check case insensitive matching
                 matched_qty = 0
                 for q_name, q_qty in quoted_qtys.items():
                     if str(q_name).lower() == r_name or r_name in str(q_name).lower():
@@ -302,7 +304,6 @@ class CompleteSuppliersManagerAgent:
             remaining_needs = req_item_map.copy()
             selected_quotes = []
             
-            # Sort quotes by how many total units they can provide
             def score_quote(q):
                 score = 0
                 for q_name, q_qty in q.get("quoted_quantities", {}).items():
@@ -333,9 +334,8 @@ class CompleteSuppliersManagerAgent:
                     
             if not remaining_needs:
                 combo_names = " & ".join([q["supplier_name"] for q in selected_quotes])
-                print(f"  {UI.BLUE}⚙️ Found a valid combination: {combo_names}{UI.ENDC}")
+                print(f"  {UI.BLUE}[*] Found a valid combination: {combo_names}{UI.ENDC}")
                 
-                # Send confirmation emails
                 for q in selected_quotes:
                     taken_str = "\n".join([f"- {name}: {qty} units" for name, qty in q["confirmed_taken_items"].items()])
                     prompt = f"We are considering you for a partial order. Can you confirm you can supply EXACTLY these items and quantities?\n{taken_str}\nPlease reply to confirm."
@@ -343,10 +343,9 @@ class CompleteSuppliersManagerAgent:
                     
                     email_text = self.call_groq(prompt)
                     self.email_helper.send_email(q["supplier_email"], subject, email_text)
-                    print(f"  📨 {UI.BOLD}SENT COMBINATION CONFIRMATION EMAIL - {q['supplier_name']}{UI.ENDC}", flush=True)
+                    print(f"  [EMAIL] Sent combination confirmation to {q['supplier_name']}", flush=True)
                 
-                print(f"  ⏳ Waiting for combination confirmations from {combo_names}...")
-                print("  (For simulation purposes, assuming auto-confirmed)")
+                print(f"  [WAIT] Waiting for combination confirmations from {combo_names}...")
                 
                 combo_quote = {
                     "supplier_id": "COMBO_" + "_".join([q["supplier_id"] for q in selected_quotes]),
@@ -360,7 +359,7 @@ class CompleteSuppliersManagerAgent:
                 }
                 received_quotes.append(combo_quote)
             else:
-                print(f"  {UI.FAIL}Could not find a combination to fulfill the order completely.{UI.ENDC}")
+                print(f"  {UI.FAIL}[FAIL] Could not find a combination to fulfill the order completely.{UI.ENDC}")
 
         return received_quotes
 
@@ -369,7 +368,6 @@ class CompleteSuppliersManagerAgent:
         
         for quote in quotes:
             if quote.get("is_combination", False):
-                # For combinations, we average the metrics
                 scores = []
                 flags = []
                 for comp in quote["component_quotes"]:
@@ -420,7 +418,7 @@ class CompleteSuppliersManagerAgent:
             winner_name = quotes[0]["supplier_name"] if quotes else "unknown"
             evaluation_data = {"ranked_suppliers": [{"supplier_id": winner_id, "supplier_name": winner_name, "rank": 1}]}
         
-        print(f"  🥇 Ranked Best Option: {UI.GREEN}{UI.BOLD}{winner_name} ({winner_id}){UI.ENDC}")
+        print(f"  [BEST] Ranked Best Option: {UI.GREEN}{UI.BOLD}{winner_name} ({winner_id}){UI.ENDC}")
         
         UI.step(f"Step 4: Pulling Terms & Compliance Policies From Best Vendor ({winner_name})")
         
